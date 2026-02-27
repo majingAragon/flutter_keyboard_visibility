@@ -1,94 +1,207 @@
 package com.github.adee42.keyboardvisibility;
 
-import io.flutter.plugin.common.EventChannel;
-import io.flutter.plugin.common.EventChannel.EventSink;
-import io.flutter.plugin.common.EventChannel.StreamHandler;
-import io.flutter.plugin.common.MethodChannel;
-import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
-import io.flutter.plugin.common.MethodChannel.Result;
-import io.flutter.plugin.common.MethodCall;
-import io.flutter.plugin.common.PluginRegistry;
-import io.flutter.plugin.common.PluginRegistry.Registrar;
-
 import android.app.Activity;
 import android.app.Application;
-import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
-public class KeyboardVisibilityPlugin implements StreamHandler, Application.ActivityLifecycleCallbacks, ViewTreeObserver.OnGlobalLayoutListener {
+import io.flutter.embedding.engine.plugins.FlutterPlugin;
+import io.flutter.embedding.engine.plugins.activity.ActivityAware;
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
+import io.flutter.plugin.common.EventChannel;
+import io.flutter.plugin.common.EventChannel.EventSink;
+import io.flutter.plugin.common.EventChannel.StreamHandler;
+
+/**
+ * KeyboardVisibilityPlugin - 兼容新旧版Flutter
+ */
+public class KeyboardVisibilityPlugin implements FlutterPlugin, ActivityAware, StreamHandler,
+        Application.ActivityLifecycleCallbacks, ViewTreeObserver.OnGlobalLayoutListener {
+
     private static final String STREAM_CHANNEL_NAME = "github.com/adee42/flutter_keyboard_visibility";
-    View mainView = null;
-    EventSink eventsSink;
-    Registrar registrar;
-    boolean isVisible;
 
+    @Nullable
+    private View mainView;
 
-    KeyboardVisibilityPlugin(Registrar registrar) {
-		this.registrar = registrar;
+    @Nullable
+    private EventSink eventsSink;
+
+    @Nullable
+    private Activity activity;
+
+    @Nullable
+    private Application application;
+
+    private boolean isVisible;
+
+    // ============= FlutterPlugin 接口实现 =============
+
+    @Override
+    public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
+        // 创建事件通道
+        final EventChannel eventChannel = new EventChannel(binding.getBinaryMessenger(), STREAM_CHANNEL_NAME);
+        eventChannel.setStreamHandler(this);
+    }
+
+    @Override
+    public void onDetachedFromEngine(@NonNull FlutterPluginBinding binding) {
+        // 清理事件通道
         eventsSink = null;
     }
 
+    // ============= ActivityAware 接口实现 =============
+
     @Override
-    public void onGlobalLayout() {
-        Rect r = new Rect();
+    public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
+        this.activity = binding.getActivity();
+        this.application = this.activity.getApplication();
 
-        if (mainView != null) {
-			mainView.getWindowVisibleDisplayFrame(r);
+        // 注册Activity生命周期回调
+        if (application != null) {
+            application.registerActivityLifecycleCallbacks(this);
+        }
 
-			// check if the visible part of the screen is less than 85%
-			// if it is then the keyboard is showing
-			boolean newState = ((double)r.height() / (double)mainView.getRootView().getHeight()) < 0.85;
-
-			if (newState != isVisible) {
-				isVisible = newState;
-				if (eventsSink != null) {
-					eventsSink.success(isVisible ? 1 : 0);
-				}
-			}
-		}
+        // 初始化键盘监听
+        setupKeyboardListener();
     }
 
     @Override
-    public void onActivityCreated(Activity activity, Bundle bundle) {
+    public void onDetachedFromActivityForConfigChanges() {
+        // 配置变更时先清理
+        onDetachedFromActivity();
+    }
+
+    @Override
+    public void onReattachedToActivityForConfigChanges(@NonNull ActivityPluginBinding binding) {
+        // 配置变更后重新附加
+        onAttachedToActivity(binding);
+    }
+
+    @Override
+    public void onDetachedFromActivity() {
+        // 取消监听
+        unregisterListener();
+
+        // 取消生命周期回调
+        if (application != null && activity != null) {
+            application.unregisterActivityLifecycleCallbacks(this);
+        }
+
+        this.activity = null;
+        this.application = null;
+    }
+
+    // ============= StreamHandler 接口实现 =============
+
+    @Override
+    public void onListen(Object arguments, EventSink eventsSink) {
+        this.eventsSink = eventsSink;
+
+        // 如果键盘已经可见，立即通知
+        if (isVisible && eventsSink != null) {
+            eventsSink.success(1);
+        }
+    }
+
+    @Override
+    public void onCancel(Object arguments) {
+        this.eventsSink = null;
+    }
+
+    // ============= ViewTreeObserver.OnGlobalLayoutListener 实现 =============
+
+    @Override
+    public void onGlobalLayout() {
+        if (mainView == null || eventsSink == null) {
+            return;
+        }
+
+        Rect r = new Rect();
+        mainView.getWindowVisibleDisplayFrame(r);
+
+        // 检查屏幕可见部分是否小于85%
+        int screenHeight = mainView.getRootView().getHeight();
+        if (screenHeight > 0) {
+            boolean newState = ((double) r.height() / (double) screenHeight) < 0.85;
+
+            if (newState != isVisible) {
+                isVisible = newState;
+                if (eventsSink != null) {
+                    eventsSink.success(isVisible ? 1 : 0);
+                }
+            }
+        }
+    }
+
+    // ============= Application.ActivityLifecycleCallbacks 实现 =============
+
+    @Override
+    public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+        // 不需要处理
     }
 
     @Override
     public void onActivityStarted(Activity activity) {
-        try {
-            mainView = ((ViewGroup)activity.findViewById(android.R.id.content)).getChildAt(0);
-            mainView.getViewTreeObserver().addOnGlobalLayoutListener(this);
-        }
-        catch (Exception e) {
-            // do nothing
+        // 当当前Activity启动时，设置键盘监听
+        if (activity == this.activity) {
+            setupKeyboardListener();
         }
     }
 
     @Override
     public void onActivityResumed(Activity activity) {
+        // 不需要处理
     }
 
     @Override
     public void onActivityPaused(Activity activity) {
+        // 不需要处理
     }
 
     @Override
     public void onActivityStopped(Activity activity) {
-        unregisterListener();
+        // 当当前Activity停止时，取消监听
+        if (activity == this.activity) {
+            unregisterListener();
+        }
     }
 
     @Override
-    public void onActivitySaveInstanceState(Activity activity, Bundle bundle) {
+    public void onActivitySaveInstanceState(Activity activity, Bundle outState) {
+        // 不需要处理
     }
 
     @Override
     public void onActivityDestroyed(Activity activity) {
+        if (activity == this.activity) {
+            unregisterListener();
+        }
+    }
 
-        unregisterListener();
+    // ============= 私有辅助方法 =============
+
+    private void setupKeyboardListener() {
+        if (activity == null) {
+            return;
+        }
+
+        try {
+            View contentView = activity.findViewById(android.R.id.content);
+            if (contentView instanceof ViewGroup) {
+                mainView = ((ViewGroup) contentView).getChildAt(0);
+                if (mainView != null) {
+                    mainView.getViewTreeObserver().addOnGlobalLayoutListener(this);
+                }
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 
     private void unregisterListener() {
@@ -98,28 +211,4 @@ public class KeyboardVisibilityPlugin implements StreamHandler, Application.Acti
         }
     }
 
-    public static void registerWith(Registrar registrar) {
-
-        final EventChannel eventChannel = new EventChannel(registrar.messenger(), STREAM_CHANNEL_NAME);
-        KeyboardVisibilityPlugin instance = new KeyboardVisibilityPlugin(registrar);
-        eventChannel.setStreamHandler(instance);
-
-        registrar.activity().getApplication().registerActivityLifecycleCallbacks(instance);
-    }
-
-    @Override
-    public void onListen(Object arguments, final EventSink eventsSink) {
-        // register listener
-        this.eventsSink = eventsSink;
-
-        // is keyboard is visible at startup, let our subscriber know
-        if (isVisible) {
-            eventsSink.success(1);
-        }
-    }
-
-    @Override
-    public void onCancel(Object arguments) {
-        eventsSink = null;
-    }
 }
