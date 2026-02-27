@@ -1,2 +1,0 @@
-/Users/jiyupeng/aragoncsProjects/flutter_keyboard_visibility/example/build/.cxx/debug/4u5xt1f3/arm64-v8a/CMakeFiles/edit_cache.dir
-/Users/jiyupeng/aragoncsProjects/flutter_keyboard_visibility/example/build/.cxx/debug/4u5xt1f3/arm64-v8a/CMakeFiles/rebuild_cache.dir
